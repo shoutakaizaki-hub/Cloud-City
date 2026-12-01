@@ -15,3 +15,4 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: cmp public/staticwebapp.config.json dist/staticwebapp.config.json
