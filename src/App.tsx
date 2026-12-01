@@ -1,28 +1,27 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { advanceTurn, budget, initialState, ticksPerSecond, turnCount, type ScaleSetting } from "./simulation";
 import "./style.css";
 
 import { completedRun, readRecord, saveRecord, type Turn, type CompletedRun } from "./records";
 import { RunReview, units } from "./RunReview";
 
-const counts = Array.from({ length: 8 }, (_, index) => index + 1);
-function CountSelect({ label, value, change }: { label: string; value: number; change: (n: number) => void }) {
-  return <label>{label}<select value={value} onChange={event => change(Number(event.target.value))}>
-    {counts.map(n => <option key={n} value={n}>{n} 台</option>)}
-  </select></label>;
-}
+import { TurnSettings } from "./TurnSettings";
+
 export default function App() {
   const [history, setHistory] = useState<Turn[]>([]);
   const [settings, setSettings] = useState<ScaleSetting[]>([]);
   const [previous, setPrevious] = useState<CompletedRun | null>(null);
   const [review, setReview] = useState<{ current: CompletedRun; saved: boolean } | null>(null);
   const run = history.at(-1);
-  const [setting, setSetting] = useState<ScaleSetting>({ mode: "manual", count: 1 });
+  const nextStartAt = useRef(0);
   const state = run?.nextState;
   const result = run?.turnResult;
   const turns = state?.completedTurns ?? 0;
   const finished = turns === turnCount;
-  function startTurn() {
+  function startTurn(setting: ScaleSetting) {
+    const now = performance.now();
+    if (now < nextStartAt.current) return;
+    nextStartAt.current = now + 500;
     if (turns === 0) setPrevious(readRecord());
     const next = advanceTurn(state ?? initialState(), setting);
     const plan = [...settings, setting];
@@ -39,7 +38,7 @@ export default function App() {
     setSettings([]);
     setReview(null);
     setPrevious(null);
-    setSetting({ mode: "manual", count: 1 });
+    nextStartAt.current = 0;
   }
   return <main>
     <header><h1>CloudCity</h1><p>人口爆発 ― 街のお祭りを支えよう</p></header>
@@ -60,19 +59,9 @@ export default function App() {
     </section>}
     {review && <RunReview current={review.current} previous={previous} saved={review.saved} history={history}/>}
     {finished ? <button onClick={retry}>もう一度挑戦</button> :
-      <section><h2>第{turns + 1}ターンの受付設定</h2>
-        <p>受付1台につき毎秒1 ptを消費し、1人を4秒で案内します。</p>
-        <div className="controls"><label>調整方式<select value={setting.mode} onChange={event => setSetting(event.target.value === setting.mode ? setting : setting.mode === "manual"
-          ? { mode: "auto", min: setting.count, max: 8 }
-          : { mode: "manual", count: result?.intervals.at(-1)?.target ?? setting.min })}>
-          <option value="manual">手動</option><option value="auto">自動</option>
-        </select></label>
-        {setting.mode === "manual" ? <CountSelect label="受付台数" value={setting.count} change={count => setSetting({ mode: "manual", count })}/> :
-          <><CountSelect label="最小台数" value={setting.min} change={min => setSetting({ mode: "auto", min, max: Math.max(min, setting.max) })}/>
-          <CountSelect label="最大台数" value={setting.max} change={max => setSetting({ mode: "auto", max, min: Math.min(max, setting.min) })}/></>}
-        </div>
-        {setting.mode === "auto" && <p>20秒ごとに待機人数と来場見込みから受付台数を調整します。</p>}
-        <button onClick={startTurn}>第{turns + 1}ターンを開始</button>
-      </section>}
+      <TurnSettings key={turns} turn={turns + 1} previous={settings.at(-1)}
+        lastTarget={result?.intervals.at(-1)?.target ?? 1}
+        remainingTicks={budget * ticksPerSecond - (state?.totalCounterTicks ?? 0)}
+        start={startTurn}/>}
   </main>;
 }
