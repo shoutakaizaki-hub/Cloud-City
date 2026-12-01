@@ -1,7 +1,11 @@
 export const ticksPerSecond = 3;
 const intervalTicks = 20 * ticksPerSecond;
 const serviceTicks = 4 * ticksPerSecond;
-const arrivalsPerInterval = [5, 5, 5];
+const turnTicks = 3 * intervalTicks;
+const schedule = [[5, 5, 5], [5, 10, 10], [10, 20, 15], [10, 20, 15], [10, 5, 5]];
+export const budget = 800;
+export const turnCount = schedule.length;
+export type ScaleSetting = { mode: "manual"; count: number } | { mode: "auto"; min: number; max: number };
 
 interface Visitor {
   id: number;
@@ -11,6 +15,7 @@ interface Visitor {
 }
 
 interface Counter {
+  draining: boolean;
   visitorId: number | null;
   dueAt: number | null;
 }
@@ -28,19 +33,40 @@ export function initialState(): SimulationState {
   return { now: 0, completedTurns: 0, totalCounterTicks: 0, visitors: [], counters: [], queue: [] };
 }
 
-export function advanceTurn(current: SimulationState, setting: { mode: "manual"; count: number }) {
-  if (current.completedTurns !== 0) throw new Error("第1ターンは完了しています");
-  if (!Number.isInteger(setting.count) || setting.count < 1 || setting.count > 8) {
-    throw new Error("受付台数には1〜8の整数を指定してください");
+function resize(state: SimulationState, target: number) {
+  // A counter scheduled to close finishes its current visitor before leaving.
+  const active = state.counters.filter(c => !c.draining);
+  const closing = active.length - target;
+  if (closing > 0) {
+    active.sort((a, b) => (a.dueAt ?? -1) - (b.dueAt ?? -1));
+    for (const counter of active.slice(0, closing)) counter.draining = true;
+    state.counters = state.counters.filter(c => !c.draining || c.visitorId !== null);
+  } else {
+    for (let i = 0; i < -closing; i++) {
+      state.counters.push({ visitorId: null, dueAt: null, draining: false });
+    }
   }
+}
+
+function validCount(value: number) {
+  return Number.isInteger(value) && value >= 1 && value <= 8;
+}
+
+export function advanceTurn(current: SimulationState, setting: ScaleSetting) {
+  const arrivals = schedule[current.completedTurns];
+  if (!arrivals) throw new Error("全ターンが終了しています");
+  const valid = setting.mode === "manual" ? validCount(setting.count)
+    : validCount(setting.min) && validCount(setting.max) && setting.min <= setting.max;
+  if (!valid) throw new Error("受付台数には1〜8の有効な範囲を指定してください");
 
   const state = structuredClone(current);
-  state.counters = Array.from({ length: setting.count }, () => ({ visitorId: null, dueAt: null }));
-  const intervals = arrivalsPerInterval.map(() => ({ arrivals: 0, maxQueued: 0 }));
-  const end = intervals.length * intervalTicks;
-
-  for (let tick = 0; tick <= end; tick++) {
-    if (tick > 0) state.totalCounterTicks += state.counters.length;
+  const start = state.now;
+  const end = start + turnTicks;
+  const finalTurn = current.completedTurns === turnCount - 1;
+  const intervals = arrivals.map(() => ({ arrivals: 0, maxQueued: 0, target: 0 }));
+  let tick = start;
+  for (;; tick++) {
+    if (tick > start) state.totalCounterTicks += state.counters.length;
     for (const counter of state.counters) {
       if (counter.visitorId !== null && counter.dueAt === tick) {
         state.visitors[counter.visitorId].finishedAt = tick;
@@ -48,39 +74,54 @@ export function advanceTurn(current: SimulationState, setting: { mode: "manual";
         counter.dueAt = null;
       }
     }
-    // At the turn boundary, finish existing work before pausing for the next setting.
-    if (tick === end) break;
+    state.counters = state.counters.filter(c => !c.draining || c.visitorId !== null);
+    if (tick >= end && (!finalTurn || (!state.queue.length && state.counters.every(c => c.visitorId === null)))) break;
 
-    const index = Math.floor(tick / intervalTicks);
+    const elapsed = tick - start;
+    const index = Math.floor(elapsed / intervalTicks);
+    const load = arrivals[index] ?? 0;
     const interval = intervals[index];
-    const spacing = intervalTicks / arrivalsPerInterval[index];
-    if ((tick % intervalTicks) % spacing === 0) {
+    if (elapsed % intervalTicks === 0) {
+      const target = setting.mode === "manual" ? setting.count :
+        Math.min(setting.max, Math.max(setting.min, Math.ceil((state.queue.length + load) / 5)));
+      resize(state, target);
+      if (interval) interval.target = target;
+    }
+    if (load && (elapsed % intervalTicks) % (intervalTicks / load) === 0) {
       const id = state.visitors.length;
       state.visitors.push({ id, arrivedAt: tick, finishedAt: null, startedAt: null });
       state.queue.push(id);
       interval.arrivals++;
     }
     for (const counter of state.counters) {
-      if (counter.visitorId !== null || state.queue.length === 0) continue;
+      if (!state.queue.length) break;
+      if (counter.draining || counter.visitorId !== null) continue;
       const id = state.queue.shift()!;
       state.visitors[id].startedAt = tick;
       counter.visitorId = id;
       counter.dueAt = tick + serviceTicks;
     }
-    interval.maxQueued = Math.max(interval.maxQueued, state.queue.length);
+    if (interval) interval.maxQueued = Math.max(interval.maxQueued, state.queue.length);
   }
-  state.now = end;
-  state.completedTurns = 1;
-  const completed = state.visitors.filter(v => v.finishedAt !== null);
+  state.now = tick;
+  state.completedTurns++;
+  const cohort = state.visitors.filter(v => v.arrivedAt >= start);
+  const peak = state.visitors.filter(v => v.arrivedAt >= 3 * turnTicks && v.arrivedAt < 4 * turnTicks);
+  const peakResponseTicks = peak.length && peak.every(v => v.finishedAt !== null)
+    ? Math.max(...peak.map(v => v.finishedAt! - v.arrivedAt)) : null;
   return {
     nextState: state,
     turnResult: {
       intervals,
-      completed: completed.length,
-      maxResponseTicks: Math.max(...completed.map(v => v.finishedAt! - v.arrivedAt)),
+      completed: state.visitors.filter(v => v.finishedAt !== null && v.finishedAt > start).length,
+      maxResponseTicks: cohort.every(v => v.finishedAt !== null)
+        ? Math.max(...cohort.map(v => v.finishedAt! - v.arrivedAt)) : null,
       waiting: state.queue.length,
       serving: state.counters.filter(c => c.visitorId !== null).length,
       totalCounterTicks: state.totalCounterTicks,
+      peakResponseTicks,
+      success: finalTurn ? state.totalCounterTicks <= budget * ticksPerSecond &&
+        peakResponseTicks !== null && peakResponseTicks <= 10 * ticksPerSecond : null,
     },
   };
 }

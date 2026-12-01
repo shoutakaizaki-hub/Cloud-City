@@ -1,0 +1,17 @@
+:root { color-scheme: dark; font-family: "Inter", system-ui, sans-serif; background: #091526; color: #e4eef8; }
+body { margin: 0; }
+main { max-width: 48rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+header { border-bottom: 1px solid #355366; }
+header p, caption { color: #89e6ce; }
+h1 { font-size: clamp(2.6rem, 8vw, 4rem); margin: 0; letter-spacing: -.05em; }
+h2 { font-size: 1.35rem; }
+p { line-height: 1.7; }
+section { margin: 1.2rem 0; padding: 1rem; border: 1px solid #355366; border-radius: .75rem; background: #102137; }
+.metrics, .controls { display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
+.metrics strong, select { display: block; margin-top: .35rem; }
+.metrics strong { font-size: 1.4rem; }
+button, select { padding: .65rem 1rem; border-radius: .4rem; font: inherit; }
+button { margin-top: 1rem; background: #89e6ce; color: #092224; border: none; font-weight: bold; cursor: pointer; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+caption { text-align: left; margin-bottom: .5rem; }
+th, td { padding: .45rem .2rem; border-bottom: 1px solid #355366; text-align: left; }
