@@ -2,23 +2,45 @@ import { useState } from "react";
 import { advanceTurn, budget, initialState, ticksPerSecond, turnCount, type ScaleSetting } from "./simulation";
 import "./style.css";
 
+import { completedRun, readRecord, saveRecord, type Turn, type CompletedRun } from "./records";
+import { RunReview, units } from "./RunReview";
+
 const counts = Array.from({ length: 8 }, (_, index) => index + 1);
 function CountSelect({ label, value, change }: { label: string; value: number; change: (n: number) => void }) {
   return <label>{label}<select value={value} onChange={event => change(Number(event.target.value))}>
     {counts.map(n => <option key={n} value={n}>{n} 台</option>)}
   </select></label>;
 }
-function units(ticks: number) {
-  return (ticks / ticksPerSecond).toLocaleString("ja-JP", { maximumFractionDigits: 2 });
-}
-
 export default function App() {
-  const [run, setRun] = useState<ReturnType<typeof advanceTurn> | null>(null);
+  const [history, setHistory] = useState<Turn[]>([]);
+  const [settings, setSettings] = useState<ScaleSetting[]>([]);
+  const [previous, setPrevious] = useState<CompletedRun | null>(null);
+  const [review, setReview] = useState<{ current: CompletedRun; saved: boolean } | null>(null);
+  const run = history.at(-1);
   const [setting, setSetting] = useState<ScaleSetting>({ mode: "manual", count: 1 });
   const state = run?.nextState;
   const result = run?.turnResult;
   const turns = state?.completedTurns ?? 0;
   const finished = turns === turnCount;
+  function startTurn() {
+    if (turns === 0) setPrevious(readRecord());
+    const next = advanceTurn(state ?? initialState(), setting);
+    const plan = [...settings, setting];
+    setHistory([...history, next]);
+    setSettings(plan);
+    if (next.turnResult.success !== null) {
+      const current = completedRun(next, plan);
+      setReview({ current, saved: saveRecord(current) });
+    }
+  }
+
+  function retry() {
+    setHistory([]);
+    setSettings([]);
+    setReview(null);
+    setPrevious(null);
+    setSetting({ mode: "manual", count: 1 });
+  }
   return <main>
     <header><h1>CloudCity</h1><p>人口爆発 ― 街のお祭りを支えよう</p></header>
     <p>全5ターンで来場者を案内します。予算は800 pt。混雑のピークとなる第4ターンの来場者全員が、到着から10秒以内に受付を終えると応答目標を達成します。</p>
@@ -35,12 +57,12 @@ export default function App() {
         <tbody>{result.intervals.map((v, index) => <tr key={index}><th>{index * 20}–{(index + 1) * 20}秒</th>
           <td>{v.arrivals}人</td><td>{v.target}台</td><td>{v.maxQueued}人</td></tr>)}</tbody>
       </table>
-      {finished && <p>予算 {units(result.totalCounterTicks)} / 800 pt · 第4ターンの最長応答 {units(result.peakResponseTicks!)}秒 / 目標10秒以内</p>}
     </section>}
-    {finished ? <button onClick={() => { setRun(null); setSetting({ mode: "manual", count: 1 }); }}>もう一度挑戦</button> :
+    {review && <RunReview current={review.current} previous={previous} saved={review.saved} history={history}/>}
+    {finished ? <button onClick={retry}>もう一度挑戦</button> :
       <section><h2>第{turns + 1}ターンの受付設定</h2>
         <p>受付1台につき毎秒1 ptを消費し、1人を4秒で案内します。</p>
-        <div className="controls"><label>調整方式<select value={setting.mode} onChange={() => setSetting(setting.mode === "manual"
+        <div className="controls"><label>調整方式<select value={setting.mode} onChange={event => setSetting(event.target.value === setting.mode ? setting : setting.mode === "manual"
           ? { mode: "auto", min: setting.count, max: 8 }
           : { mode: "manual", count: result?.intervals.at(-1)?.target ?? setting.min })}>
           <option value="manual">手動</option><option value="auto">自動</option>
@@ -50,7 +72,7 @@ export default function App() {
           <CountSelect label="最大台数" value={setting.max} change={max => setSetting({ mode: "auto", max, min: Math.min(max, setting.min) })}/></>}
         </div>
         {setting.mode === "auto" && <p>20秒ごとに待機人数と来場見込みから受付台数を調整します。</p>}
-        <button onClick={() => setRun(advanceTurn(state ?? initialState(), setting))}>第{turns + 1}ターンを開始</button>
+        <button onClick={startTurn}>第{turns + 1}ターンを開始</button>
       </section>}
   </main>;
 }
