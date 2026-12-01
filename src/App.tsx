@@ -5,6 +5,7 @@ import "./style.css";
 import { completedRun, readRecord, saveRecord, type Turn, type CompletedRun } from "./records";
 import { RunReview, units } from "./RunReview";
 
+import { ControlRoom } from "./ControlRoom";
 import { TurnSettings } from "./TurnSettings";
 
 export default function App() {
@@ -51,12 +52,8 @@ export default function App() {
     {result && <section aria-live="polite">
       <h2>{finished ? (result.success ? "ミッション成功" : "ミッション失敗") : '第' + turns + 'ターン終了'}</h2>
       <p>受付完了 {result.completed}人 · 待機中 {result.waiting}人 · 対応中 {result.serving}人</p>
-      <table><caption>第{turns}ターンの観測結果</caption>
-        <thead><tr>{["経過区間", "来場", "目標台数", "最大待機"].map(s => <th key={s}>{s}</th>)}</tr></thead>
-        <tbody>{result.intervals.map((v, index) => <tr key={index}><th>{index * 20}–{(index + 1) * 20}秒</th>
-          <td>{v.arrivals}人</td><td>{v.target}台</td><td>{v.maxQueued}人</td></tr>)}</tbody>
-      </table>
     </section>}
+    <ControlRoom run={run}/>
     {review && <RunReview current={review.current} previous={previous} saved={review.saved} history={history}/>}
     {finished ? <button onClick={retry}>もう一度挑戦</button> :
       <TurnSettings key={turns} turn={turns + 1} previous={settings.at(-1)}
