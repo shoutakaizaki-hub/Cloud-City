@@ -18,3 +18,15 @@ th, td { padding: .45rem .2rem; border-bottom: 1px solid #355366; text-align: le
 .controls input { display: block; width: 5rem; margin-top: .35rem; padding: .65rem; border-radius: .4rem; font: inherit; }
 .controls small { display: block; color: #ffbb99; }
 button:disabled { opacity: .55; cursor: default; }
+
+.festival { --light: #89e6ce; border: 1px solid #48637d; padding: .8rem 1rem; background: linear-gradient(155deg,#162f46,#111d31); }
+.festival[data-status="混雑中"] { --light: #ffb383; }
+.festival[data-status="回復中"] { --light: #a9cfff; }
+.festival strong { color: var(--light); }
+.booths, .queue { display: flex; flex-wrap: wrap; gap: .45rem; min-height: 1rem; }
+.booths span { border: 1px solid var(--light); border-top: .4rem solid var(--light); padding: .45rem .7rem; }
+.booths .busy { background: #35566f; }
+.queue { margin-top: .65rem; padding-top: .5rem; border-top: 2px dashed #708497; }
+.queue i { background: var(--light); border-radius: 50%; width: .55rem; height: .55rem; }
+.observations { overflow-x: auto; }
+.observations table { min-width: 36rem; }

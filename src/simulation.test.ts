@@ -39,3 +39,58 @@ it.each([
     } else expect(result.turnResult.success).toBeNull();
   }
 });
+
+import { peakPerformance, streetStatus, withinBudget } from "./simulation";
+
+it("画面停止時の待機人数を20秒前と比較する", () => {
+  expect(streetStatus(0, 4)).toBe("正常");
+  expect(streetStatus(2, 4)).toBe("回復中");
+  expect(streetStatus(2, 2)).toBe("混雑中");
+  expect(streetStatus(4, 2)).toBe("混雑中");
+});
+
+it("予算と性能の境界、未完了者の期限超過を区別する", () => {
+  const v = { id: 0, arrivedAt: 0, startedAt: null, finishedAt: null };
+  expect(withinBudget(2400)).toBe(true);
+  expect(withinBudget(2401)).toBe(false);
+  expect(peakPerformance([], 0)).toBe("対象前");
+  expect(peakPerformance([v], 30)).toBe("判定待ち");
+  expect(peakPerformance([v], 31)).toBe("未達");
+  expect(peakPerformance([{ ...v, finishedAt: 30 }], 45)).toBe("達成");
+  expect(peakPerformance([{ ...v, finishedAt: 31 }], 45)).toBe("未達");
+});
+
+it("未完了者を到着区間に残し、閉場後の稼働と費用を確定する", () => {
+  let state = initialState();
+  for (let turn = 1; turn <= 4; turn++) {
+    const run = advanceTurn(state, { mode: "manual", count: 1 });
+    state = run.nextState;
+    for (const interval of run.turnResult.intervals) {
+      const cohort = state.visitors.filter(v => v.arrivedAt >= interval.start && v.arrivedAt < interval.start + 60);
+      const done = cohort.filter(v => v.finishedAt !== null);
+      expect(interval.unfinished).toBe(cohort.length - done.length);
+      expect(interval.maxResponseTicks).toBe(done.length ? Math.max(...done.map(v => v.finishedAt! - v.arrivedAt)) : null);
+    }
+  }
+  const final = advanceTurn(state, { mode: "auto", min: 1, max: 2 });
+  expect(final.nextState.now).toBeGreaterThan(900);
+  expect(final.turnResult.extensionCounts.at(-1)).toEqual({ at: final.nextState.now, count: 0 });
+  expect(final.turnResult.streetStatus).toBe("正常");
+  expect(final.turnResult.performance).toBe("未達");
+  expect(final.nextState.counters).toHaveLength(0);
+  expect(advanceTurn(state, { mode: "auto", min: 1, max: 2 })).toEqual(final);
+});
+
+it("減台時に処理中の受付だけ完了まで課金する", () => {
+  for (const idle of [true, false]) {
+    const state = initialState();
+    state.visitors = [3, 6, 12].map((_, id) => ({ id, arrivedAt: -12, startedAt: -3, finishedAt: null }));
+    state.counters = [3, 6, 12].map((dueAt, id) => ({
+      dueAt: idle && id === 0 ? null : dueAt, visitorId: idle && id === 0 ? null : id, draining: false,
+    }));
+    const run = advanceTurn(state, { mode: "manual", count: 2 });
+    expect(run.turnResult.totalCounterTicks).toBe(360 + (idle ? 0 : 3));
+    expect(run.turnResult.intervals[0].activeCounts).toEqual(idle ? [{ at: 0, count: 2 }] :
+      [{ at: 0, count: 3 }, { at: 3, count: 2 }]);
+  }
+});

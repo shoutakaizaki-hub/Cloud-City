@@ -1,5 +1,5 @@
 export const ticksPerSecond = 3;
-const intervalTicks = 20 * ticksPerSecond;
+export const intervalTicks = 20 * ticksPerSecond;
 const serviceTicks = 4 * ticksPerSecond;
 const turnTicks = 3 * intervalTicks;
 const schedule = [[5, 5, 5], [5, 10, 10], [10, 20, 15], [10, 20, 15], [10, 5, 5]];
@@ -52,6 +52,23 @@ function validCount(value: number) {
   return Number.isInteger(value) && value >= 1 && value <= 8;
 }
 
+export function streetStatus(waiting: number, previousWaiting: number) {
+  if (waiting === 0) return "正常";
+  return waiting < previousWaiting ? "回復中" : "混雑中";
+}
+
+export function withinBudget(ticks: number) {
+  return ticks <= budget * ticksPerSecond;
+}
+
+export function peakPerformance(visitors: readonly Visitor[], now: number) {
+  if (!visitors.length) return "対象前";
+  if (visitors.some(v => (v.finishedAt ?? now) - v.arrivedAt > 10 * ticksPerSecond)) return "未達";
+  return visitors.some(v => v.finishedAt === null) ? "判定待ち" : "達成";
+}
+
+interface ActiveSample { at: number; count: number }
+
 export function advanceTurn(current: SimulationState, setting: ScaleSetting) {
   const arrivals = schedule[current.completedTurns];
   if (!arrivals) throw new Error("全ターンが終了しています");
@@ -63,7 +80,12 @@ export function advanceTurn(current: SimulationState, setting: ScaleSetting) {
   const start = state.now;
   const end = start + turnTicks;
   const finalTurn = current.completedTurns === turnCount - 1;
-  const intervals = arrivals.map(() => ({ arrivals: 0, maxQueued: 0, target: 0 }));
+  const intervals = arrivals.map((_, index) => ({
+    start: start + index * intervalTicks, arrivals: 0, maxQueued: 0, target: 0,
+    activeCounts: [] as ActiveSample[], maxResponseTicks: null as number | null, unfinished: 0,
+  }));
+  const extensionCounts: ActiveSample[] = [];
+  let previousWaiting = 0;
   let tick = start;
   for (;; tick++) {
     if (tick > start) state.totalCounterTicks += state.counters.length;
@@ -75,6 +97,7 @@ export function advanceTurn(current: SimulationState, setting: ScaleSetting) {
       }
     }
     state.counters = state.counters.filter(c => !c.draining || c.visitorId !== null);
+    if (tick === end - intervalTicks) previousWaiting = state.queue.length;
     if (tick >= end && (!finalTurn || (!state.queue.length && state.counters.every(c => c.visitorId === null)))) break;
 
     const elapsed = tick - start;
@@ -87,6 +110,8 @@ export function advanceTurn(current: SimulationState, setting: ScaleSetting) {
       resize(state, target);
       if (interval) interval.target = target;
     }
+    const counts = interval?.activeCounts ?? extensionCounts;
+    if (counts.at(-1)?.count !== state.counters.length) counts.push({ at: tick, count: state.counters.length });
     if (load && (elapsed % intervalTicks) % (intervalTicks / load) === 0) {
       const id = state.visitors.length;
       state.visitors.push({ id, arrivedAt: tick, finishedAt: null, startedAt: null });
@@ -103,16 +128,28 @@ export function advanceTurn(current: SimulationState, setting: ScaleSetting) {
     }
     if (interval) interval.maxQueued = Math.max(interval.maxQueued, state.queue.length);
   }
+  if (finalTurn) {
+    state.counters = [];
+    if (tick > end) extensionCounts.push({ at: tick, count: 0 });
+  }
   state.now = tick;
   state.completedTurns++;
   const cohort = state.visitors.filter(v => v.arrivedAt >= start);
+  for (const visitor of cohort) {
+    const interval = intervals[Math.floor((visitor.arrivedAt - start) / intervalTicks)];
+    if (visitor.finishedAt === null) interval.unfinished++;
+    else interval.maxResponseTicks = Math.max(interval.maxResponseTicks ?? 0, visitor.finishedAt - visitor.arrivedAt);
+  }
   const peak = state.visitors.filter(v => v.arrivedAt >= 3 * turnTicks && v.arrivedAt < 4 * turnTicks);
   const peakResponseTicks = peak.length && peak.every(v => v.finishedAt !== null)
     ? Math.max(...peak.map(v => v.finishedAt! - v.arrivedAt)) : null;
+  const performance = peakPerformance(peak, tick);
   return {
     nextState: state,
     turnResult: {
-      intervals,
+      intervals, extensionCounts, previousWaiting, performance,
+      streetStatus: streetStatus(state.queue.length, previousWaiting),
+      turnCounterTicks: state.totalCounterTicks - current.totalCounterTicks,
       completed: state.visitors.filter(v => v.finishedAt !== null && v.finishedAt > start).length,
       maxResponseTicks: cohort.every(v => v.finishedAt !== null)
         ? Math.max(...cohort.map(v => v.finishedAt! - v.arrivedAt)) : null,
@@ -120,8 +157,7 @@ export function advanceTurn(current: SimulationState, setting: ScaleSetting) {
       serving: state.counters.filter(c => c.visitorId !== null).length,
       totalCounterTicks: state.totalCounterTicks,
       peakResponseTicks,
-      success: finalTurn ? state.totalCounterTicks <= budget * ticksPerSecond &&
-        peakResponseTicks !== null && peakResponseTicks <= 10 * ticksPerSecond : null,
+      success: finalTurn ? withinBudget(state.totalCounterTicks) && performance === "達成" : null,
     },
   };
 }
